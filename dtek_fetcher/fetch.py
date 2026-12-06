@@ -22,7 +22,7 @@ from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 
 OPTIONS_FILE = "/data/options.json"
 PROFILE_DIR = "/data/profile"
-OUT_DIR = pathlib.Path("/config/dtek_dnem")
+OUT_DIR = pathlib.Path("/share/dtek_dnem")
 OUT_FILE = OUT_DIR / "gethomenum.json"
 STATUS_FILE = OUT_DIR / "status.json"
 
