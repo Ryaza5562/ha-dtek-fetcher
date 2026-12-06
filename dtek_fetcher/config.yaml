@@ -1,0 +1,23 @@
+name: DTEK Fetcher
+version: "1.0.0"
+slug: dtek_fetcher
+description: Headless-browser fetch of dtek-dnem.com.ua past Imperva; writes getHomeNum JSON to /share/dtek_dnem/
+arch:
+  - amd64
+startup: application
+boot: manual
+init: false
+hassio_api: false
+homeassistant_api: false
+map:
+  - share:rw
+options:
+  city: "м. Підгороднє"
+  street: "вул. Залізнична"
+  interval_min: 10
+  headless: false
+schema:
+  city: str
+  street: str
+  interval_min: int(1,120)
+  headless: bool
