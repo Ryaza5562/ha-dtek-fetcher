@@ -13,6 +13,16 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends tini xvfb \
  && rm -rf /var/lib/apt/lists/*
 
+# This image bakes the Chromium build at $PLAYWRIGHT_BROWSERS_PATH, but the python
+# `playwright` package is NOT importable by the default python3 in the add-on build
+# context (measured: v1.0.1–1.0.5 all died with ModuleNotFoundError). Install it
+# explicitly — version pinned to the baked browsers, so pip adds only the python
+# package and downloads no browser — then FAIL THE BUILD if it still can't import,
+# so a broken image never ships as a silent runtime crash.
+RUN python3 -m pip install --no-cache-dir "playwright==1.65.3" \
+ || python3 -m pip install --no-cache-dir --break-system-packages "playwright==1.65.3"
+RUN python3 -c "import playwright, sys; print('playwright', playwright.__version__, 'on', sys.executable)"
+
 COPY fetch.py /fetch.py
 COPY run.sh /run.sh
 RUN chmod +x /run.sh
