@@ -6,8 +6,10 @@ echo "=== run.sh $(date -u +%FT%TZ) whoami=$(whoami 2>&1) ==="
 echo "PATH=$PATH"
 echo "PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-unset}"
 
-# site-packages dir that contains the playwright package
-PLW=$(find / -maxdepth 10 -type d -path '*/site-packages/playwright' \
+# site-packages dir that contains the playwright package. Search ONLY root-owned
+# system locations (/usr, /opt) and never cross into writable mounts like
+# /share, /data or /config — an interpreter/package planted there must never run.
+PLW=$(find /usr /opt -xdev -maxdepth 8 -type d -path '*/site-packages/playwright' \
         -not -path '*/node_modules/*' 2>/dev/null | head -1)
 echo "playwright pkg: ${PLW:-NONE}"
 
