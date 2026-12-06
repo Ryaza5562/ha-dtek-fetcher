@@ -33,6 +33,8 @@ OLD_FACT_STAMP = "01.01.2000 00:00"
 # How long to let the browser resolve Imperva before giving up this cycle.
 CSRF_WAIT_MS = 60_000
 GOTO_TIMEOUT_MS = 60_000
+# After a failed or gated cycle, retry soon rather than waiting the full interval.
+ERROR_INTERVAL_S = 60
 
 
 def log(*a):
@@ -91,7 +93,8 @@ async ([csrf, city, street, stamp]) => {
 """
 
 
-def one_cycle(pw, city: str, street: str, headless: bool) -> None:
+def one_cycle(pw, city: str, street: str, headless: bool) -> bool:
+    """Run one fetch; return True only when fresh getHomeNum JSON was written."""
     ctx = pw.chromium.launch_persistent_context(
         PROFILE_DIR,
         headless=headless,
@@ -102,8 +105,24 @@ def one_cycle(pw, city: str, street: str, headless: bool) -> None:
     )
     try:
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        log("goto", PAGE_URL)
-        page.goto(PAGE_URL, wait_until="domcontentloaded", timeout=GOTO_TIMEOUT_MS)
+        # The HA VM's network can blip mid-navigation (Chromium then aborts with
+        # ERR_NETWORK_CHANGED); those errors are transient, so retry a few times
+        # before giving up the cycle.
+        last_err = None
+        for attempt in range(1, 4):
+            try:
+                log("goto %s (attempt %d)" % (PAGE_URL, attempt))
+                page.goto(PAGE_URL, wait_until="domcontentloaded", timeout=GOTO_TIMEOUT_MS)
+                last_err = None
+                break
+            except Exception as e:  # noqa: BLE001
+                last_err = e
+                log("goto failed (attempt %d): %s" % (attempt, str(e).splitlines()[0][:120]))
+                if attempt < 3:
+                    page.wait_for_timeout(4000)
+        if last_err is not None:
+            write_status(False, "goto-failed")
+            return False
         # Imperva injects a challenge script; a real browser runs it and reloads
         # to the real page, where this meta appears. Wait for it.
         try:
@@ -116,7 +135,7 @@ def one_cycle(pw, city: str, street: str, headless: bool) -> None:
                 pass
             log("NO csrf within %ss — still gated (title=%r)" % (CSRF_WAIT_MS // 1000, title[:60]))
             write_status(False, "challenge-not-passed")
-            return
+            return False
         csrf = page.get_attribute('meta[name="csrf-token"]', "content") or ""
         log("csrf ok:", csrf[:8], "…")
         res = page.evaluate(_FETCH_JS, [csrf, city, street, OLD_FACT_STAMP])
@@ -129,19 +148,20 @@ def one_cycle(pw, city: str, street: str, headless: bool) -> None:
             except ValueError:
                 log("ajax 200 but not JSON (%d bytes)" % len(text))
                 write_status(False, "ajax-not-json")
-                return
+                return False
             if not isinstance(obj, dict) or obj.get("result") is None:
                 log("ajax JSON without result field")
                 write_status(False, "ajax-no-result")
-                return
+                return False
             write_data(text)
             houses = (obj.get("data") or {})
             log("OK wrote %d bytes, houses=%d, updateTimestamp=%s"
                 % (len(text), len(houses), obj.get("updateTimestamp")))
             write_status(True, "ok")
-        else:
-            log("ajax bad status=%s len=%d head=%r" % (status, len(text), text[:80]))
-            write_status(False, "ajax-status-%s" % status)
+            return True
+        log("ajax bad status=%s len=%d head=%r" % (status, len(text), text[:80]))
+        write_status(False, "ajax-status-%s" % status)
+        return False
     finally:
         try:
             ctx.close()
@@ -162,15 +182,16 @@ def main() -> int:
     with sync_playwright() as pw:
         while True:
             t0 = time.time()
+            ok = False
             try:
-                one_cycle(pw, city, street, headless)
+                ok = one_cycle(pw, city, street, headless)
             except Exception as e:  # noqa: BLE001
                 log("CYCLE ERROR:", type(e).__name__, str(e)[:200])
                 traceback.print_exc()
                 write_status(False, "error:%s" % type(e).__name__)
             dt = time.time() - t0
-            sleep_s = max(5, interval - int(dt))
-            log("cycle done in %.1fs, sleep %ds" % (dt, sleep_s))
+            sleep_s = max(5, (interval if ok else ERROR_INTERVAL_S) - int(dt))
+            log("cycle done in %.1fs, ok=%s, sleep %ds" % (dt, ok, sleep_s))
             time.sleep(sleep_s)
 
 
