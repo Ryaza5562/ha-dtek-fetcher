@@ -1,5 +1,5 @@
 name: DTEK Fetcher
-version: "1.0.3"
+version: "1.0.4"
 slug: dtek_fetcher
 description: Headless-browser fetch of dtek-dnem.com.ua past Imperva; writes getHomeNum JSON to /share/dtek_dnem/
 arch:
