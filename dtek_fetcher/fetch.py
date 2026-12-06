@@ -70,25 +70,46 @@ def write_data(text: str) -> None:
     os.replace(tmp, OUT_FILE)
 
 
-# JS run inside the page: replicates the site's own getHomeNum POST.
+# JS run inside the page: discover the CSRF token wherever the site keeps it,
+# call the site's own getHomeNum POST, and return diagnostics so a gated vs
+# loaded page and the real token location are both visible from the log.
 _FETCH_JS = """
-async ([csrf, city, street, stamp]) => {
+async ([city, street, stamp]) => {
+  const q = (sel, attr) => { const e = document.querySelector(sel); return e ? (attr ? e.getAttribute(attr) : e.value) : null; };
+  let token =
+       q('meta[name="csrf-token"]', 'content')
+    || q('meta[name="_token"]', 'content')
+    || q('meta[name="csrf"]', 'content')
+    || q('meta[name="csrf_token"]', 'content')
+    || q('input[name="_token"]')
+    || q('input[name="csrf_token"]')
+    || (window.Laravel && window.Laravel.csrfToken)
+    || null;
+  if (!token) {
+    const c = document.cookie.split('; ').find(x => x.startsWith('XSRF-TOKEN='));
+    if (c) token = decodeURIComponent(c.split('=').slice(1).join('='));
+  }
   const body = new URLSearchParams();
   body.set('method', 'getHomeNum');
   body.set('data[0][name]', 'city');   body.set('data[0][value]', city);
   body.set('data[1][name]', 'street'); body.set('data[1][value]', street);
   body.set('data[2][name]', 'updateFact'); body.set('data[2][value]', stamp);
-  const r = await fetch('/ua/ajax', {
-    method: 'POST',
-    headers: {
-      'X-CSRF-Token': csrf,
-      'X-Requested-With': 'XMLHttpRequest',
-      'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-    },
-    body: body.toString(),
-    credentials: 'include',
-  });
-  return { status: r.status, text: await r.text() };
+  const headers = {
+    'X-Requested-With': 'XMLHttpRequest',
+    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+  };
+  if (token) headers['X-CSRF-Token'] = token;
+  let status = 0, text = '';
+  try {
+    const r = await fetch('/ua/ajax', { method: 'POST', headers, body: body.toString(), credentials: 'include' });
+    status = r.status; text = await r.text();
+  } catch (e) { text = 'FETCH_ERR:' + ((e && e.message) || e); }
+  const html = document.documentElement.outerHTML;
+  const challenge = /_Incapsula_Resource|incapsula|Request unsuccessful|Pardon the interruption|window\\.location\\s*=\\s*window\\.location/i.test(html);
+  const metas = [...document.querySelectorAll('meta[name]')].map(m => m.getAttribute('name')).slice(0, 40);
+  return { status, text, tokenFound: !!token, tokenSrc: token ? token.slice(0, 6) + '…' : null,
+           title: (document.title || '').slice(0, 70), url: location.href, bodyLen: html.length,
+           challenge, metas };
 }
 """
 
@@ -123,34 +144,28 @@ def one_cycle(pw, city: str, street: str, headless: bool) -> bool:
         if last_err is not None:
             write_status(False, "goto-failed")
             return False
-        # Imperva injects a challenge script; a real browser runs it and reloads
-        # to the real page, where this meta appears. Wait for it.
-        try:
-            page.wait_for_selector('meta[name="csrf-token"]', timeout=CSRF_WAIT_MS)
-        except PWTimeout:
-            title = ""
-            try:
-                title = page.title()
-            except Exception:  # noqa: BLE001
-                pass
-            log("NO csrf within %ss — still gated (title=%r)" % (CSRF_WAIT_MS // 1000, title[:60]))
-            write_status(False, "challenge-not-passed")
-            return False
-        csrf = page.get_attribute('meta[name="csrf-token"]', "content") or ""
-        log("csrf ok:", csrf[:8], "…")
-        res = page.evaluate(_FETCH_JS, [csrf, city, street, OLD_FACT_STAMP])
+        # Real Chromium runs Imperva's JS challenge during goto; by now the real
+        # page is loaded. Let any post-load JS settle, then discover the CSRF
+        # token and call getHomeNum from inside the page.
+        page.wait_for_timeout(3000)
+        res = page.evaluate(_FETCH_JS, [city, street, OLD_FACT_STAMP])
         status = res.get("status")
         text = res.get("text") or ""
+        log("probe: title=%r url=%r bodyLen=%s challenge=%s token=%s(%s) ajax=%s metas=%s head=%r"
+            % (res.get("title"), res.get("url"), res.get("bodyLen"), res.get("challenge"),
+               res.get("tokenFound"), res.get("tokenSrc"), status, res.get("metas"), text[:160]))
+        if res.get("challenge"):
+            write_status(False, "challenge-not-passed")
+            return False
         if status == 200 and text.lstrip().startswith("{"):
-            # sanity: must be JSON with a data object
             try:
                 obj = json.loads(text)
             except ValueError:
-                log("ajax 200 but not JSON (%d bytes)" % len(text))
+                log("ajax 200 but not JSON (%d bytes) head=%r" % (len(text), text[:120]))
                 write_status(False, "ajax-not-json")
                 return False
             if not isinstance(obj, dict) or obj.get("result") is None:
-                log("ajax JSON without result field")
+                log("ajax JSON without result field head=%r" % text[:120])
                 write_status(False, "ajax-no-result")
                 return False
             write_data(text)
@@ -159,7 +174,6 @@ def one_cycle(pw, city: str, street: str, headless: bool) -> bool:
                 % (len(text), len(houses), obj.get("updateTimestamp")))
             write_status(True, "ok")
             return True
-        log("ajax bad status=%s len=%d head=%r" % (status, len(text), text[:80]))
         write_status(False, "ajax-status-%s" % status)
         return False
     finally:
