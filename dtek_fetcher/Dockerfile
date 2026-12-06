@@ -21,7 +21,7 @@ RUN apt-get update \
 # so a broken image never ships as a silent runtime crash.
 RUN python3 -m pip install --no-cache-dir "playwright==1.65.3" \
  || python3 -m pip install --no-cache-dir --break-system-packages "playwright==1.65.3"
-RUN python3 -c "import playwright, sys; print('playwright', playwright.__version__, 'on', sys.executable)"
+RUN python3 -c "import importlib.metadata as m, playwright.sync_api, sys; print('playwright', m.version('playwright'), 'importable on', sys.executable)"
 
 COPY fetch.py /fetch.py
 COPY run.sh /run.sh
