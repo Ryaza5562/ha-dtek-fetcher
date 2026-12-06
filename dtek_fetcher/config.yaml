@@ -1,5 +1,5 @@
 name: DTEK Fetcher
-version: "1.0.1"
+version: "1.0.2"
 slug: dtek_fetcher
 description: Headless-browser fetch of dtek-dnem.com.ua past Imperva; writes getHomeNum JSON to /share/dtek_dnem/
 arch:
@@ -10,6 +10,7 @@ init: false
 hassio_api: false
 homeassistant_api: false
 map:
+  - config:rw
   - share:rw
 options:
   city: "м. Підгороднє"

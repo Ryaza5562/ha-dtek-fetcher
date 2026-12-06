@@ -22,7 +22,7 @@ from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 
 OPTIONS_FILE = "/data/options.json"
 PROFILE_DIR = "/data/profile"
-OUT_DIR = pathlib.Path("/share/dtek_dnem")
+OUT_DIR = pathlib.Path("/config/dtek_dnem")
 OUT_FILE = OUT_DIR / "gethomenum.json"
 STATUS_FILE = OUT_DIR / "status.json"
 
@@ -155,6 +155,8 @@ def main() -> int:
     street = opts.get("street") or "вул. Залізнична"
     interval = max(1, int(opts.get("interval_min") or 10)) * 60
     headless = bool(opts.get("headless", False))
+    if os.environ.get("HEADLESS") == "1":
+        headless = True
     log("start: city=%r street=%r interval=%ds headless=%s" % (city, street, interval, headless))
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw:
